@@ -6,9 +6,10 @@ pub fn handle_completions(shell: Shell) -> Result<()> {
         Shell::Bash => print_bash_completions(),
         Shell::Zsh => print_zsh_completions(),
         Shell::Fish => print_fish_completions(),
+        Shell::PowerShell => print_powershell_completions(),
         _ => {
             eprintln!("Unsupported shell: {:?}", shell);
-            eprintln!("Supported shells: bash, zsh, fish");
+            eprintln!("Supported shells: bash, zsh, fish, powershell");
         }
     }
     Ok(())
@@ -58,7 +59,7 @@ _xlaude() {{
             ;;
         completions)
             if [[ $cword -eq 2 ]]; then
-                COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur"))
+                COMPREPLY=($(compgen -W "bash zsh fish powershell" -- "$cur"))
             fi
             ;;
     esac
@@ -115,7 +116,7 @@ _xlaude() {{
         completions)
             if (( CURRENT == 3 )); then
                 local -a shells
-                shells=(bash zsh fish)
+                shells=(bash zsh fish powershell)
                 _describe 'shell' shells
             fi
             ;;
@@ -203,7 +204,89 @@ complete -c xlaude -n "__fish_seen_subcommand_from open dir delete" -a "(__xlaud
 complete -c xlaude -n "__fish_seen_subcommand_from rename" -n "not __fish_seen_argument_from (__xlaude_worktrees_simple)" -a "(__xlaude_worktrees)"
 
 # Shell completions for completions command
-complete -c xlaude -n "__fish_seen_subcommand_from completions" -a "bash zsh fish"
+complete -c xlaude -n "__fish_seen_subcommand_from completions" -a "bash zsh fish powershell"
+"#
+    );
+}
+
+fn print_powershell_completions() {
+    println!(
+        r#"# PowerShell completion for xlaude
+#
+# Install:
+#   xlaude completions powershell | Out-String | Invoke-Expression
+#
+# Persist (recommended) — append to your $PROFILE:
+#   xlaude completions powershell > $HOME\.xlaude-completions.ps1
+#   Add-Content $PROFILE.CurrentUserAllHosts '. $HOME\.xlaude-completions.ps1'
+
+Register-ArgumentCompleter -Native -CommandName xlaude -ScriptBlock {{
+    param($wordToComplete, $commandAst, $cursorPosition)
+
+    $elements  = $commandAst.CommandElements
+    $cmdIndex  = if ($wordToComplete) {{ $elements.Count - 1 }} else {{ $elements.Count }}
+
+    # Top-level subcommands. Keep this in sync with the Bash/Zsh/Fish completers
+    # and the `Commands` enum in src/main.rs.
+    $topCmds = @(
+        'create', 'checkout', 'open', 'delete', 'add', 'rename',
+        'list', 'clean', 'dir', 'completions', 'dashboard', 'config', 'help'
+    )
+
+    if ($cmdIndex -le 1) {{
+        $topCmds |
+            Where-Object {{ $_ -like "$wordToComplete*" }} |
+            ForEach-Object {{
+                [System.Management.Automation.CompletionResult]::new(
+                    $_, $_, 'ParameterValue', $_)
+            }}
+        return
+    }}
+
+    $subcmd = $elements[1].Value
+    switch ($subcmd) {{
+        {{ $_ -in 'open', 'dir', 'delete', 'rename', 'checkout' }} {{
+            # Prefer detailed format (name<TAB>repo<TAB>path<TAB>sessions) for richer tooltip.
+            $detailed = & xlaude complete-worktrees --format=detailed 2>$null
+            if ($LASTEXITCODE -eq 0 -and $detailed) {{
+                $detailed -split '\r?\n' |
+                    Where-Object {{ $_ }} |
+                    ForEach-Object {{
+                        $parts    = $_ -split "`t"
+                        $name     = $parts[0]
+                        $repo     = if ($parts.Length -gt 1) {{ $parts[1] }} else {{ '' }}
+                        $sessions = if ($parts.Length -gt 3) {{ $parts[3] }} else {{ '' }}
+                        if ($name -like "$wordToComplete*") {{
+                            $tooltip = if ($repo) {{ ("[{{0}}] {{1}}" -f $repo, $sessions).Trim() }} else {{ $name }}
+                            [System.Management.Automation.CompletionResult]::new(
+                                $name, $name, 'ParameterValue', $tooltip)
+                        }}
+                    }}
+            }} else {{
+                # Fallback to simple list.
+                $names = & xlaude complete-worktrees 2>$null
+                if ($LASTEXITCODE -eq 0 -and $names) {{
+                    $names -split '\r?\n' |
+                        Where-Object {{ $_ -and ($_ -like "$wordToComplete*") }} |
+                        ForEach-Object {{
+                            [System.Management.Automation.CompletionResult]::new(
+                                $_, $_, 'ParameterValue', "worktree: $_")
+                        }}
+                }}
+            }}
+            return
+        }}
+        'completions' {{
+            'bash', 'zsh', 'fish', 'powershell' |
+                Where-Object {{ $_ -like "$wordToComplete*" }} |
+                ForEach-Object {{
+                    [System.Management.Automation.CompletionResult]::new(
+                        $_, $_, 'ParameterValue', "shell: $_")
+                }}
+            return
+        }}
+    }}
+}}
 "#
     );
 }
