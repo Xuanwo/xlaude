@@ -1,3 +1,6 @@
 /target
 **/*.rs.bk
 Cargo.lock
+
+# vitest insta-snapshot temp diffs (proposed updates pending review)
+*.snap.new
